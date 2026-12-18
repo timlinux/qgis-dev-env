@@ -14,8 +14,9 @@ because a store build would forfeit incrementality.
 ![Build sequence](../assets/uml/build.svg){ .no-lightbox }
 
 Key mechanics visible above: configure happens automatically on first build
-with the active profile's flags (ccache launchers, mold-wrapped linker,
-`-UGDAL_DEBUG`, `compile_commands.json` export); ccache counters are
+with the active profile's flags (ccache launchers, `-UGDAL_DEBUG`,
+`compile_commands.json` export — the linker is a separate, opt-in choice,
+see [Build profiles & flags](../reference/profiles.md)); ccache counters are
 snapshotted before and after so the logged hit-rate is *per build*; the
 optional performance-mode boost wraps the ninja run and is always restored;
 and every build appends a row to the machine-global log that `stats` and

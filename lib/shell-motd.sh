@@ -27,6 +27,17 @@ _qde_motd() {
     blue="" amber="" grey="" dim="" bold="" reset=""
   fi
 
+  local rule
+  printf -v rule '%70s' ''
+  rule="${rule// /─}"
+
+  # ------------------------------------------------------------ logo (best
+  # effort: needs chafa on PATH, a real terminal on stderr, and the logo
+  # store path from flake.nix — silently skipped otherwise).
+  if [ -t 2 ] && [ -n "${QGIS_DEV_LOGO:-}" ] && command -v chafa >/dev/null 2>&1; then
+    chafa --size=22x11 "$QGIS_DEV_LOGO" 2>/dev/null >&2
+  fi
+
   local branch profile ccache_line last_line boost configured
   branch="$(git branch --show-current 2>/dev/null || echo '?')"
   profile="$(cat .dev-env/profile 2>/dev/null || echo debug)"
@@ -73,21 +84,18 @@ _qde_motd() {
   fi
 
   {
-    printf '%s\n' "${blue}────────────────────────────────────────────────────────────────${reset}"
+    printf '%s%s%s\n' "$blue" "$rule" "$reset"
     printf '  %sQGIS Dev Env%s  %s·%s  Made with %s💗%s by %sKartoza%s\n' \
       "$bold" "$reset" "$grey" "$reset" "$amber" "$reset" "$blue" "$reset"
-    printf '%s\n' "${blue}────────────────────────────────────────────────────────────────${reset}"
+    printf '%s%s%s\n' "$blue" "$rule" "$reset"
     printf '  %sbranch%s     %s\n' "$grey" "$reset" "$branch"
     printf '  %sprofile%s    %s   %sconfigured%s %s   %sboost%s %b\n' \
       "$grey" "$reset" "$profile" "$grey" "$reset" "$configured" "$grey" "$reset" "$boost"
     printf '  %sccache%s     %s\n' "$grey" "$reset" "$ccache_line"
     printf '  %slast build%s %s\n' "$grey" "$reset" "$last_line"
-    printf '\n'
-    printf '  %sqgis-dev%s build %s·%s run %s·%s test %s·%s doctor %s·%s help' \
-      "$bold" "$reset" "$grey" "$reset" "$grey" "$reset" "$grey" "$reset" "$grey" "$reset"
-    printf '     %s<leader>p%s in nvim\n' "$amber" "$reset"
-    printf '  %shandbook%s   https://timlinux.github.io/qgis-dev-env/\n' "$grey" "$reset"
-    printf '%s\n' "${blue}────────────────────────────────────────────────────────────────${reset}"
+    printf '%s%s%s\n' "$blue" "$rule" "$reset"
+    printf '  %sqgis-dev help%s    %sqgis-dev explain%s for tool notes\n' \
+      "$bold" "$reset" "$bold" "$reset"
   } >&2
 }
 _qde_motd

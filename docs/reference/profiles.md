@@ -16,12 +16,18 @@ is stored per-worktree in `.dev-env/profile` and reconfigures on switch.
 | `release` | RelWithDebInfo | Everything on | Profiling and performance work — Debug timings mislead |
 | `asan-ubsan` | Debug + sanitizers | 3D/PDAL/WebEngine off | Memory and UB bug hunts (`qgis-dev qa asan`) |
 
-All profiles share: Ninja, ccache compiler launchers, the (wrapped) mold
-linker, `compile_commands.json` export, and (Debug) split dwarf +
-gdb-index for fast links and fast debugger startup. Debug-config profiles
-also pass `-UGDAL_DEBUG` (see
+All profiles share: Ninja, ccache compiler launchers, `compile_commands.json`
+export, and (Debug) split dwarf + gdb-index for fast debugger startup.
+Debug-config profiles also pass `-UGDAL_DEBUG` (see
 [Troubleshooting](troubleshooting.md) for why). ccache objects are
 **namespaced per profile**, so switching never poisons the cache.
+
+The linker is **not** profile-specific: it defaults to the toolchain's own
+choice, matching the upstream QGIS flake build exactly. Switch to the
+(wrapped) mold linker for faster incremental links with
+`qgis-dev linker mold` (back out with `qgis-dev linker default`) — see
+[Troubleshooting](troubleshooting.md) if a mold-linked build fails where
+the default linker succeeds.
 
 ## Tweaking individual flags
 

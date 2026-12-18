@@ -15,10 +15,12 @@ Neovim menu. Run from anywhere inside a QGIS checkout or worktree.
 | `qgis-dev configure [-DVAR=VAL…]` | CMake-configure `build/` with the active profile; extra `-D` flags persist in the cache |
 | `qgis-dev build [-jN] [target…]` | Ninja build — all cores by default; timed, ccache-namespaced, appended to the build log |
 | `qgis-dev clean` | `ninja clean` |
+| `qgis-dev distclean [--ccache]` | Remove `build/` entirely (CMakeCache, CMakeFiles, every compiled object) plus the generated `CMakeUserPresets.json`, for a genuinely from-scratch configure. `--ccache` also clears the shared ccache (`~/.cache/qgis-ccache`) — affects every worktree/profile, not just this one |
 | `qgis-dev relink` | Clear linked outputs + reconfigure, **keeping all compiled objects** — the safe way to force a full relink after a linker/toolchain change (never `rm -rf build/output` by hand: configure-time files live there) |
 | `qgis-dev targets` | List Ninja targets (feeds the editor picker) |
 | `qgis-dev flags` | List `WITH_*` / `ENABLE_*` / `BUILD_*` cache flags |
 | `qgis-dev profile [name\|list]` | Show / switch build profile (reconfigures) |
+| `qgis-dev linker [mold\|default]` | Show / switch linker. Default matches the upstream QGIS flake build exactly (toolchain's own choice); `mold` trades that for faster incremental links — see [Troubleshooting](troubleshooting.md) if it misbehaves |
 
 ## Run & test
 
@@ -27,6 +29,7 @@ Neovim menu. Run from anywhere inside a QGIS checkout or worktree.
 | `qgis-dev run [args…]` | Launch the built QGIS with an isolated throwaway profile; self-heals the build-tree marker and Python staging, launches bare (no `QGIS_PREFIX_PATH`) |
 | `qgis-dev designer [file]` | Open Qt Designer, non-blocking. Given a source file, resolves and opens its associated `.ui` (via the `ui_<name>.h` include, checking the paired header); given a `.ui`, opens it; otherwise launches Designer empty |
 | `qgis-dev qtcreator [args…]` | Configure `build/` for real, generate a single CMake preset pointing at it, then open Qt Creator on this checkout — non-blocking, isolated settings path (`.dev-env/qtcreator`). No kit wizard, no preset picker: Build/Run work immediately. Editor font is pre-set larger via Qt Creator's own `[FontSettings]` (seeded once — override with `QGIS_DEV_QTCREATOR_FONT_SIZE` before the first launch; later changes via Options → Text Editor → Fonts & Color stick). Code completion/format/lint parity with Neovim is a one-time manual step, not automatic — see the [FAQ](../about/faq.md) |
+| `qgis-dev vscode [args…]` | Configure `build/` for real, regenerate `.vscode/settings.json` for the active profile, then open VS Code on this checkout — isolated profile/extensions under `.dev-env/vscode`. CMake Tools never auto-reconfigures over the existing cache; IntelliSense comes from clangd (same engine as Neovim/Qt Creator), not `cpptools` |
 | `qgis-dev test [ctest args…]` | `ctest --output-on-failure` (offscreen platform) |
 | `qgis-dev test-file <path>` | Run the test matching a source file's name |
 
@@ -84,6 +87,7 @@ Neovim menu. Run from anywhere inside a QGIS checkout or worktree.
 | `qgis-dev ccache-stats` / `ccache-zero` | Cache statistics / reset counters |
 | `qgis-dev sync` | Nudge direnv to refresh the devshell right now — see below |
 | `qgis-dev doctor` | Toolchain + isolation health across all worktrees |
+| `qgis-dev explain` | Beautiful one-liner glossary of every tool the devshell provides (mold, ccache, clangd, …) — see the [Toolchain glossary](toolchain.md) |
 
 ### `sync` — after a `git pull` in the QGIS checkout
 

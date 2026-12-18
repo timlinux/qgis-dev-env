@@ -40,6 +40,38 @@ link time.
 RUNPATHs again, something reintroduced a bare linker; fix the toolchain,
 then `qgis-dev relink`.
 
+### `undefined reference/symbol: typeinfo for Qgs...` (e.g. `QgsGeoPackageProviderConnection`)
+
+**Symptom:** linking `qgis_gui` fails with `undefined reference to typeinfo
+for <some class>`, referenced from a `.cpp.o` in a different library —
+and the same checkout links fine via `nix run .#qgis`.
+
+**Not the cause:** this is **not** a mold-specific issue — it was first
+seen under mold, but reproduces identically under the default `ld.bfd`
+linker on the same checkout, with a high ccache hit rate (so it isn't a
+stale-object artifact of switching linkers either). Root cause is still
+open — don't re-litigate "is it mold" if you hit this.
+
+**Next diagnostic steps (no rebuild needed):**
+
+```bash
+# Was the defining translation unit ever compiled into qgis_core?
+find build/src/core -iname '*geopackageproviderconnection*'
+
+# Does qgis_core actually export that class's typeinfo?
+nm -D --defined-only build/output/lib/libqgis_core.so* 2>/dev/null \
+  | grep -i GeoPackageProviderConnection
+
+# Is the class gated behind a WITH_*/ifdef condition anywhere?
+grep -rn "QgsGeoPackageProviderConnection" src/core/CMakeLists.txt \
+  src/core/providers/ogr/CMakeLists.txt 2>/dev/null
+```
+
+If `qgis_core`'s `.so` doesn't export the symbol, the defining `.cpp` isn't
+being compiled into `qgis_core` in this configuration — look at what
+condition guards it. If it *does* export it, this is a link-line/ordering
+problem on `qgis_gui`'s link command instead.
+
 ### crssync: `Could not open database …/build/app/share/qgis/resources/srs.db`
 
 **Symptom:** crssync hunts for `srs.db` under the (uninstalled) install

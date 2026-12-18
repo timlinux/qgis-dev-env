@@ -10,7 +10,6 @@ set -euo pipefail
 : "${VSCODE_EXT_DIR:?not set}"
 : "${VSCODE_SETTINGS_FILE:?not set}"
 : "${VSCODE_EXTENSIONS_SOURCE:?not set}"
-: "${VSCODE_SETTINGS_SOURCE:?not set}"
 : "${WORKING_DIR:?not set}"
 
 vscode() {

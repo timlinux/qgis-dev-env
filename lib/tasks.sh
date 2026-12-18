@@ -12,6 +12,28 @@ die() {
 }
 note() { printf '▸ %s\n' "$*" >&2; }
 
+# Shared palette for `help`/`explain` tables (NO_COLOR-aware, same hues as
+# the devshell's activation banner). Plain assignment, not a function with
+# `local`: both consumers are top-level `cmd_*` functions, not nested.
+if [[ -z "${NO_COLOR:-}" && -t 1 ]]; then
+  QD_BLUE=$'\033[38;2;84;162;204m'
+  QD_AMBER=$'\033[38;2;238;179;72m'
+  QD_GREY=$'\033[38;2;138;139;139m'
+  QD_BOLD=$'\033[1m'
+  QD_RESET=$'\033[0m'
+else
+  QD_BLUE="" QD_AMBER="" QD_GREY="" QD_BOLD="" QD_RESET=""
+fi
+
+_qd_heading() { printf '\n  %s%s%s\n' "$QD_AMBER" "$1" "$QD_RESET"; }
+# Pads the plain command string to a fixed width *before* wrapping it in
+# colour, so the invisible ANSI escapes never throw off column alignment.
+_qd_row() {
+  local padded
+  printf -v padded '%-28s' "$1"
+  printf '    %s%s%s%s %s%s%s\n' "$QD_BOLD" "$QD_BLUE" "$padded" "$QD_RESET" "$QD_GREY" "$2" "$QD_RESET"
+}
+
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/qgis-dev-env"
 BUILD_LOG="$STATE_HOME/build-log.tsv"
 mkdir -p "$STATE_HOME"
@@ -41,6 +63,7 @@ init() {
 }
 
 current_profile() { cat "$STATE/profile" 2>/dev/null || echo debug; }
+current_linker() { cat "$STATE/linker" 2>/dev/null || echo default; }
 
 # ---------------------------------------------------------------- perf mode
 perf_tool() { command -v powerprofilesctl || true; }
@@ -109,21 +132,68 @@ cmd_configure() {
   prof="$(current_profile)"
   pf="$SIDECAR/profiles/$prof.profile"
   [[ -f "$pf" ]] || die "unknown build profile '$prof' (available: $(cmd_profile list | tr '\n' ' '))"
-  local -a CMAKE_ARGS=(
-    -G Ninja
+  local -a CMAKE_ARGS=(-G Ninja)
+  # Base flags come straight from the live QGIS checkout's flake
+  # (QGIS_DEV_UPSTREAM_CMAKE_FLAGS_FILE — see flake.nix), so configure
+  # always matches whatever this exact revision's nix/*.nix says it needs
+  # (new WITH_* deps, moved Qt/Python paths, …) with no hand-kept list to
+  # drift out of sync. Older/non-nix activations fall back to the
+  # individually-pinned QGIS_DEV_QT_* vars.
+  if [[ -n "${QGIS_DEV_UPSTREAM_CMAKE_FLAGS_FILE:-}" && -s "$QGIS_DEV_UPSTREAM_CMAKE_FLAGS_FILE" ]]; then
+    while IFS= read -r flag; do
+      [[ -n "$flag" ]] && CMAKE_ARGS+=("$flag")
+    done <"$QGIS_DEV_UPSTREAM_CMAKE_FLAGS_FILE"
+  else
+    note "upstream QGIS cmake flags unavailable — falling back to pinned paths"
+    [[ -n "${QGIS_DEV_QT_PLUGINS_DIR:-}" ]] && CMAKE_ARGS+=(-DQT_PLUGINS_DIR="$QGIS_DEV_QT_PLUGINS_DIR")
+    [[ -n "${QGIS_DEV_QSCI_SIP_DIR:-}" ]] && CMAKE_ARGS+=(-DQSCI_SIP_DIR="$QGIS_DEV_QSCI_SIP_DIR")
+    [[ -n "${QGIS_DEV_QSCI_DIST_INFO:-}" ]] && CMAKE_ARGS+=(-DQSCI_DIST_INFO="$QGIS_DEV_QSCI_DIST_INFO")
+    [[ -n "${QGIS_DEV_PYQT6_DIST_INFO:-}" ]] && CMAKE_ARGS+=(-DPYQT6_DIST_INFO="$QGIS_DEV_PYQT6_DIST_INFO")
+  fi
+  CMAKE_ARGS+=(
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     -DCMAKE_C_COMPILER_LAUNCHER=ccache
     -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
     -DCMAKE_INSTALL_PREFIX="$BUILD/app"
   )
-  [[ -n "${QGIS_DEV_QT_PLUGINS_DIR:-}" ]] && CMAKE_ARGS+=(-DQT_PLUGINS_DIR="$QGIS_DEV_QT_PLUGINS_DIR")
-  [[ -n "${QGIS_DEV_QSCI_SIP_DIR:-}" ]] && CMAKE_ARGS+=(-DQSCI_SIP_DIR="$QGIS_DEV_QSCI_SIP_DIR")
-  [[ -n "${QGIS_DEV_QSCI_DIST_INFO:-}" ]] && CMAKE_ARGS+=(-DQSCI_DIST_INFO="$QGIS_DEV_QSCI_DIST_INFO")
-  [[ -n "${QGIS_DEV_PYQT6_DIST_INFO:-}" ]] && CMAKE_ARGS+=(-DPYQT6_DIST_INFO="$QGIS_DEV_PYQT6_DIST_INFO")
   # shellcheck source=/dev/null
-  source "$pf" # profile fragments append to CMAKE_ARGS
+  source "$pf" # profile fragments append/override CMAKE_ARGS (cmake keeps the last -DVAR for any repeated name)
+  # Linker is opt-in, not profile-specific: default is the toolchain's own
+  # choice, same as the upstream QGIS flake build. `qgis-dev linker mold`
+  # switches it on for faster incremental links; see cmd_linker. The -U
+  # branch matters on an existing build/ tree: once CMAKE_LINKER_TYPE=MOLD
+  # is cached, simply not passing it again would NOT revert it — CMake
+  # keeps a cached value until something explicitly unsets or overwrites
+  # it. -U actually removes the cache entry.
+  if [[ "$(current_linker)" == mold ]]; then
+    CMAKE_ARGS+=(-DCMAKE_LINKER_TYPE=MOLD)
+  else
+    CMAKE_ARGS+=(-UCMAKE_LINKER_TYPE)
+  fi
   note "configuring profile '$prof' → $BUILD"
   cmake -S "$ROOT" -B "$BUILD" "${CMAKE_ARGS[@]}" "$@"
+}
+
+cmd_linker() {
+  local f="$STATE/linker"
+  case "${1:-}" in
+  "")
+    if [[ -f "$f" ]]; then cat "$f"; else echo "default (toolchain's own choice — matches the upstream QGIS flake build)"; fi
+    ;;
+  mold)
+    echo mold >"$f"
+    note "linker set to 'mold' — reconfiguring"
+    cmd_configure
+    note "run 'qgis-dev relink' to re-link under mold without a full rebuild"
+    ;;
+  default)
+    rm -f "$f"
+    note "linker set to 'default' (matches the upstream QGIS flake build) — reconfiguring"
+    cmd_configure
+    note "run 'qgis-dev relink' to re-link under the default linker without a full rebuild"
+    ;;
+  *) die "usage: qgis-dev linker [mold|default]" ;;
+  esac
 }
 
 log_build() { # ts host worktree branch profile targets jobs duration hitpct result hits misses
@@ -378,6 +448,31 @@ ensure_build_marker() {
   fi
 }
 
+cmd_distclean() {
+  local wipe_ccache=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+    --ccache) wipe_ccache=1 ;;
+    *) die "usage: qgis-dev distclean [--ccache]" ;;
+    esac
+  done
+  note "removing $BUILD (CMakeCache, CMakeFiles, compile_commands.json, every compiled object)"
+  rm -rf "$BUILD"
+  if [[ -e "$ROOT/CMakeUserPresets.json" ]]; then
+    note "removing stale $ROOT/CMakeUserPresets.json ('qgis-dev qtcreator' regenerates it)"
+    rm -f "$ROOT/CMakeUserPresets.json"
+  fi
+  if [[ "$wipe_ccache" -eq 1 ]]; then
+    if command -v ccache >/dev/null; then
+      note "clearing ccache at ${CCACHE_DIR:-?} (shared across all worktrees/profiles — everyone's next build recompiles from scratch)"
+      ccache --clear >/dev/null
+    else
+      note "ccache not on PATH — nothing to clear"
+    fi
+  fi
+  note "distclean done — 'qgis-dev configure' (or 'qgis-dev build') starts completely fresh"
+}
+
 cmd_relink() {
   # Force every target to relink (e.g. after a linker/toolchain change)
   # WITHOUT losing compiled objects. A bare `rm -rf build/output` is a trap:
@@ -443,8 +538,8 @@ cmd_designer() {
 }
 
 cmd_qtcreator() {
-  command -v code >/dev/null || die "VS Code not available (enter the devshell)"
-  # Configure for real BEFORE VS Code ever opens — Build/Run work the
+  command -v qtcreator >/dev/null || die "Qt Creator not available (enter the devshell)"
+  # Configure for real BEFORE Qt Creator ever opens — Build/Run work the
   # instant the window appears, with no "project not configured" step.
   [[ -f "$BUILD/build.ninja" ]] || cmd_configure
 
@@ -458,6 +553,14 @@ cmd_qtcreator() {
   # cache variables of its own (everything real already lives in
   # CMakeCache.txt), so Qt Creator auto-selects it instead of asking: no
   # kit wizard, no preset picker, ever.
+  # environment.ASAN_OPTIONS=detect_leaks=0 is scoped by CMake to the
+  # configure step only, so it covers any reconfigure Qt Creator triggers on
+  # its own (CMakeLists.txt edits, cache clears) — the same QCA-probe hang
+  # described in profiles/asan-ubsan.profile, but cmd_configure's export
+  # there never reaches cmake invocations Qt Creator makes by itself. A
+  # harmless no-op outside the asan-ubsan profile, and it doesn't touch
+  # Qt Creator's Run environment, so `qgis-dev run`'s detect_leaks=1 at
+  # actual runtime (see cmd_run) is unaffected.
   cat >"$ROOT/CMakeUserPresets.json" <<PRESET
 {
   "version": 3,
@@ -466,7 +569,10 @@ cmd_qtcreator() {
       "name": "qgis-dev-active",
       "displayName": "QGIS (qgis-dev — profile: $prof)",
       "generator": "Ninja",
-      "binaryDir": "\${sourceDir}/build"
+      "binaryDir": "\${sourceDir}/build",
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=0"
+      }
     }
   ]
 }
@@ -498,19 +604,29 @@ cmd_vscode() {
   # instant the window appears, with no "project not configured" step.
   [[ -f "$BUILD/build.ninja" ]] || cmd_configure
 
-  local prof user_dir extensions_dir settings_file extensions_source settings_source
+  local prof user_dir extensions_dir settings_file extensions_source
   prof="$(current_profile)"
   user_dir="$STATE/vscode"
   extensions_dir="$STATE/vscode-extensions"
-  settings_file="$user_dir/settings.json"
   extensions_source="$SIDECAR/lib/vscode-extensions.json"
-  settings_source="$SIDECAR/lib/vscode-settings.json"
 
-  note "VS Code: $ROOT (profile '$prof', build/ configured; settings isolated under $STATE/vscode)"
+  # Workspace settings, not user/profile settings: VS Code only reads
+  # profile settings from well-known paths under User/ inside the profile's
+  # own (version-specific, non-deterministic-id) storage, so a flat
+  # "$user_dir/settings.json" is never actually read. Workspace settings at
+  # the project root are profile-agnostic and the standard way CMake Tools
+  # is configured per-project — regenerated on every launch, same as Qt
+  # Creator's CMakeUserPresets.json, so it always matches the active
+  # profile and can't go stale.
+  settings_file="$ROOT/.vscode/settings.json"
+  mkdir -p "$ROOT/.vscode"
+  cp "$SIDECAR/lib/vscode-settings.json" "$settings_file"
+
+  note "VS Code: $ROOT (profile '$prof', build/ configured; CMake Tools reconfigure disabled — see .vscode/settings.json)"
 
   VSCODE_PROFILE="$prof" VSCODE_USER_DIR="$user_dir" VSCODE_EXT_DIR="$extensions_dir" \
     VSCODE_SETTINGS_FILE="$settings_file" VSCODE_EXTENSIONS_SOURCE="$extensions_source" \
-    VSCODE_SETTINGS_SOURCE="$settings_source" WORKING_DIR="$ROOT" \
+    WORKING_DIR="$ROOT" \
     setsid bash "$SIDECAR/lib/start-vscode.sh" "$@" >/dev/null 2>&1 </dev/null &
   disown 2>/dev/null || true
 }
@@ -931,7 +1047,7 @@ cmd_doctor() {
   local wt leaks
   while read -r wt; do
     leaks="$(git -C "$wt" status --porcelain 2>/dev/null |
-      grep -cE '(\.envrc|\.nvim\.lua|\.exrc|\.clangd|pyrightconfig\.json|\.luarc\.json|CMakePresets\.json|CMakeUserPresets\.json|CMakeLists\.txt\.user|PROMPT\.log|SRS-qgis-dev-env\.md|\.dev-env|qgis-dev-env)' || true)"
+      grep -cE '(\.envrc|\.nvim\.lua|\.exrc|\.clangd|pyrightconfig\.json|\.luarc\.json|CMakePresets\.json|CMakeUserPresets\.json|CMakeLists\.txt\.user|PROMPT\.log|SRS-qgis-dev-env\.md|\.dev-env|qgis-dev-env|\.vscode)' || true)"
     if [[ "$leaks" -eq 0 ]]; then
       ok "isolation intact: $wt"
     else
@@ -945,47 +1061,84 @@ cmd_doctor() {
   fi
 }
 
-usage() {
-  cat <<'EOF'
-qgis-dev — QGIS developer tasks (shared by `nix run .#<task>` and Neovim)
+cmd_explain() {
+  # Deliberately no init() — like `help`, this works from anywhere in the
+  # devshell, not just inside a QGIS checkout. QGIS_DEV_SIDECAR is exported
+  # by the devshell itself (flake.nix / overlay/envrc), so it's always set
+  # once you're in a `nix develop`, regardless of cwd.
+  local src="${QGIS_DEV_SIDECAR:?not inside the qgis-dev-env devshell}/lib/tools.md" line name desc
+  [[ -f "$src" ]] || die "tool glossary missing: $src"
+  printf '  %sWhat each tool in this devshell does%s\n' "$QD_BOLD" "$QD_RESET"
+  while IFS= read -r line; do
+    case "$line" in
+    '## '*) _qd_heading "${line#\#\# }" ;;
+    '|'*'Tool'*'Does'*'|' | *'---'*) ;; # header / separator rows
+    '|'*'|'*)
+      name="$(awk -F'|' '{print $2}' <<<"$line" | sed -e 's/^ *//' -e 's/ *$//' -e 's/\*\*//g')"
+      desc="$(awk -F'|' '{print $3}' <<<"$line" | sed -e 's/^ *//' -e 's/ *$//' -e 's/`//g')"
+      _qd_row "$name" "$desc"
+      ;;
+    esac
+  done <"$src"
+  printf '\n  %sfull detail%s  https://timlinux.github.io/qgis-dev-env/reference/toolchain/\n\n' "$QD_GREY" "$QD_RESET"
+}
 
-  configure [-DVAR=VAL…]     cmake-configure build/ with the active profile
-  build [-jN] [target…]      ninja build (all cores by default; timed + logged)
-  clean                      ninja clean
-  relink                     clear linked outputs + reconfigure (objects kept)
-  debugprep                  self-heal + print the binary path (used by nvim DAP)
-  run [args…]                launch built QGIS with an isolated profile
-  designer [file]            open Qt Designer (non-blocking); resolves the
-                             .ui for a source file when given one
-  qtcreator [args…]          configure, then open Qt Creator — no kit wizard,
-                             no preset picker, isolated settings (see FR-K)
-  vscode [args…]             configure, then open Visual Studion Code
-                             no preset picker, isolated settings (see FR-K)
-  test [ctest args…]         run ctest (offscreen)
-  test-file <path>           run the test matching a source file
-  docs | docs-serve          build / serve the API docs
-  precommit [--branch]       QGIS pre-commit hooks on changed files (or branch diff)
-  fmt [--all] <file>         clang-format (v21) — touched lines, or whole file
-  naming <file>              QGIS identifier-naming check (clang-tidy) → warnings
-  tidy <file>                clang-tidy one file
-  tags                       regenerate supplementary ctags (SIP/CMake/shell)
-  flags | targets            list cmake cache flags / ninja targets
-  profile [name|list]        show / switch build profile (reconfigures)
-  worktree <add|list|status|remove|prune>
-  qa <memcheck|asan|heaptrack|perf|callgrind|cppcheck|gammaray|list>
-  stats [N|--graph]          build-time history (table + trend; svg with --graph)
-  report [--pdf|--svg|--png] [--open]   branded build-performance infographic
-  perf [on|off|build-toggle|status]   CPU performance mode control
-  ccache-stats | ccache-zero
-  sync                       refresh the devshell now (after a QGIS git pull); direnv does this automatically on your next prompt regardless
-  doctor                     health + isolation check (all worktrees)
-EOF
+usage() {
+  printf '  %sqgis-dev%s  %sQGIS developer tasks — shared by `nix run .#<task>` and Neovim%s\n' \
+    "$QD_BOLD" "$QD_RESET" "$QD_GREY" "$QD_RESET"
+
+  _qd_heading "Build"
+  _qd_row "configure [-DVAR=VAL...]" "cmake-configure build/ with the active profile"
+  _qd_row "build [-jN] [target...]" "ninja build (all cores by default; timed + logged)"
+  _qd_row "clean" "ninja clean"
+  _qd_row "distclean [--ccache]" "wipe build/ + generated presets for a from-scratch configure"
+  _qd_row "relink" "clear linked outputs + reconfigure (compiled objects kept)"
+  _qd_row "flags | targets" "list cmake cache flags / ninja targets"
+  _qd_row "profile [name|list]" "show / switch build profile (reconfigures)"
+  _qd_row "linker [mold|default]" "show / switch linker (default matches the upstream QGIS flake)"
+
+  _qd_heading "Run & test"
+  _qd_row "run [args...]" "launch the build with an isolated QGIS profile"
+  _qd_row "debugprep" "self-heal + print the binary path (used by nvim DAP)"
+  _qd_row "test [ctest args...]" "run ctest (offscreen)"
+  _qd_row "test-file <path>" "run the test matching a source file"
+
+  _qd_heading "Editors"
+  _qd_row "qtcreator [args...]" "configure, then open Qt Creator — no kit wizard, no preset picker"
+  _qd_row "vscode [args...]" "configure, then open VS Code — CMake Tools + clangd preconfigured"
+  _qd_row "designer [file]" "open Qt Designer (non-blocking); resolves a .ui from a source file"
+
+  _qd_heading "Docs & standards"
+  _qd_row "docs | docs-serve" "build / serve the QGIS API (Doxygen) docs"
+  _qd_row "precommit [--branch]" "QGIS pre-commit hooks on changed files (or branch diff)"
+  _qd_row "fmt [--all] <file>" "clang-format (v21) — touched lines, or the whole file"
+  _qd_row "naming <file>" "QGIS identifier-naming check (clang-tidy) → warnings"
+  _qd_row "tidy <file>" "clang-tidy one file"
+  _qd_row "tags" "regenerate supplementary ctags (SIP/CMake/shell)"
+
+  _qd_heading "Worktrees & QA"
+  _qd_row "worktree <add|list|status|remove|prune>" ""
+  _qd_row "qa <memcheck|asan|heaptrack|perf|callgrind|cppcheck|gammaray|list>" ""
+
+  _qd_heading "Performance & health"
+  _qd_row "stats [N|--graph]" "build-time history (table + trend; svg with --graph)"
+  _qd_row "report [--pdf|--svg|--png] [--open]" "branded build-performance infographic"
+  _qd_row "perf [on|off|build-toggle|status]" "CPU performance mode control"
+  _qd_row "ccache-stats | ccache-zero" "cache statistics / reset counters"
+  _qd_row "sync" "refresh the devshell now (direnv also does this on your next prompt)"
+  _qd_row "doctor" "toolchain + isolation health check (all worktrees)"
+
+  _qd_heading "Learn more"
+  _qd_row "explain" "what every tool in this devshell does"
+  _qd_row "help" "this screen"
+  printf '\n  %shandbook%s  https://timlinux.github.io/qgis-dev-env/\n\n' "$QD_GREY" "$QD_RESET"
 }
 
 cmd="${1:-help}"
 shift || true
 case "$cmd" in
 help | --help | -h) usage ;;
+explain) cmd_explain "$@" ;;
 stats) cmd_stats "$@" ;;
 report)
   # reads the machine-global build log; no checkout needed (like stats). The
@@ -1000,6 +1153,10 @@ configure)
   init
   cmd_configure "$@"
   ;;
+linker)
+  init
+  cmd_linker "$@"
+  ;;
 build)
   init
   cmd_build "$@"
@@ -1008,6 +1165,10 @@ clean)
   init
   note "cleaning $BUILD"
   ninja -C "$BUILD" clean
+  ;;
+distclean)
+  init
+  cmd_distclean "$@"
   ;;
 relink)
   init

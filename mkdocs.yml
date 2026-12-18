@@ -165,6 +165,7 @@ nav:
   - Reference:
     - reference/index.md
     - qgis-dev commands: reference/qgis-dev.md
+    - Toolchain glossary: reference/toolchain.md
     - Neovim keymap: reference/keymap.md
     - Build profiles &amp; flags: reference/profiles.md
     - Worktrees: reference/worktrees.md

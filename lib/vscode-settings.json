@@ -1,0 +1,28 @@
+{
+  // CMake Tools: build/ is already configured by 'qgis-dev vscode' (same
+  // tree as qgis-dev build / Qt Creator / Neovim) — never let CMake Tools
+  // auto-reconfigure over it on open or on CMakeLists.txt edits. Manual
+  // "CMake: Configure" still works and uses the same flags cmd_configure
+  // does (QGIS_DEV_QT_* — see flake.nix / lib/tasks.sh cmd_configure).
+  "cmake.configureOnOpen": false,
+  "cmake.configureOnEdit": false,
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "cmake.generator": "Ninja",
+  "cmake.configureSettings": {
+    "QT_PLUGINS_DIR": "${env:QGIS_DEV_QT_PLUGINS_DIR}",
+    "QSCI_SIP_DIR": "${env:QGIS_DEV_QSCI_SIP_DIR}",
+    "QSCI_DIST_INFO": "${env:QGIS_DEV_QSCI_DIST_INFO}",
+    "PYQT6_DIST_INFO": "${env:QGIS_DEV_PYQT6_DIST_INFO}"
+  },
+
+  // IntelliSense comes from clangd — the same engine Neovim and Qt Creator
+  // use, reading the same .clangd and build/compile_commands.json — not
+  // cpptools, so there is only ever one C++ indexer running at a time.
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.path": "clangd",
+  "clangd.onConfigChanged": "restart",
+
+  // PyQGIS — same interpreter the build was configured against (see
+  // pyrightconfig.json's pythonPath for the Neovim/pyright equivalent).
+  "python.defaultInterpreterPath": "${workspaceFolder}/.dev-env/python"
+}

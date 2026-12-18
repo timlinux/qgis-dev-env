@@ -10,6 +10,7 @@ Everything the environment can do, in lookup form. The
 these; this section is the *what*.
 
 - [qgis-dev commands](qgis-dev.md) — the complete task runner CLI
+- [Toolchain glossary](toolchain.md) — what every tool in the devshell actually does
 - [Neovim keymap](keymap.md) — the full `<leader>p` contract
 - [Build profiles & flags](profiles.md) — debug / minimal / release / asan-ubsan, CMake tweaking
 - [Worktrees](worktrees.md) — parallel feature branches

@@ -4,6 +4,11 @@
     "timonwong.shellcheck",
     "foxundermoon.shell-format",
 
+    // C/C++ (CMake Tools drives build/debug/test; clangd drives
+    // IntelliSense — see .vscode/settings.json for why cpptools isn't here)
+    "ms-vscode.cmake-tools",
+    "llvm-vs-code-extensions.vscode-clangd",
+
     // Drawing tools
     "hediet.vscode-drawio",
     "pomdtr.excalidraw-editor",

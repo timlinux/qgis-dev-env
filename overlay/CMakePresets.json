@@ -15,7 +15,6 @@
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/app",
-        "CMAKE_LINKER_TYPE": "MOLD",
         "WITH_3D": "ON",
         "WITH_PDAL": "ON",
         "WITH_QTWEBENGINE": "ON",

@@ -66,6 +66,7 @@
         "configure"
         "build"
         "clean"
+        "distclean"
         "run"
         "designer"
         "qtcreator"
@@ -77,6 +78,7 @@
         "flags"
         "targets"
         "profile"
+        "linker"
         "worktree"
         "qa"
         "stats"
@@ -87,6 +89,7 @@
         "sync"
         "doctor"
         "vscode"
+        "explain"
       ];
     in
     {
@@ -95,6 +98,18 @@
         let
           qt = pkgs.qt6Packages;
           py = pkgs.python3Packages;
+
+          # The ground truth for how to configure THIS exact checkout: cmake
+          # flags straight off the live QGIS flake's package derivation
+          # (nix/unwrapped.nix), not a hand-copied list maintained here. When
+          # upstream adds a WITH_* flag or moves a Qt/Python path, it shows up
+          # automatically on the next `qgis-dev configure` — no manual sync,
+          # no drift. `qgis-dev configure` falls back to the QGIS_DEV_QT_*
+          # env vars below only if this is ever unavailable.
+          qgisUpstreamCmakeFlags = qgis.packages.${system}.qgis.passthru.unwrapped.cmakeFlags or [ ];
+          qgisUpstreamCmakeFlagsFile = pkgs.writeText "qgis-dev-upstream-cmake-flags" (
+            lib.concatMapStringsSep "\n" (x: x) qgisUpstreamCmakeFlags
+          );
           # Qt3D's renderer plugin (OpenGL backend for QGIS's 3D map view)
           # lives in its own plugin root, same as qtwayland/qtsvg below.
           # Leading ":" so it's a no-op when qt3d isn't in this pin.
@@ -192,6 +207,7 @@
             pkgs.bats
             pkgs.gitleaks
             pkgs.reuse
+            pkgs.chafa # renders the Kartoza mark in the activation banner
           ];
 
           # nix-vim: the standard editor of this environment (FR-N8).
@@ -260,6 +276,7 @@
               export QML2_IMPORT_PATH="$QML_IMPORT_PATH"
               # Store paths are resolved here, at shell time — never committed
               # into dotfiles (SRS C6). Consumed by `qgis-dev configure`.
+              export QGIS_DEV_UPSTREAM_CMAKE_FLAGS_FILE="${qgisUpstreamCmakeFlagsFile}"
               export QGIS_DEV_QT_PLUGINS_DIR="${qt.qtbase}/${qt.qtbase.qtPluginPrefix}"
               export QGIS_DEV_QSCI_SIP_DIR="${py.pyqt6-qscintilla}/${pkgs.python3.sitePackages}/PyQt6/bindings"
               export QGIS_DEV_QSCI_DIST_INFO="${py.pyqt6-qscintilla}/${pkgs.python3.sitePackages}/pyqt6_qscintilla-${py.pyqt6-qscintilla.version}.dist-info"
@@ -268,6 +285,8 @@
               # Report infographic template as a store path, so `qgis-dev
               # report` works from a plain `nix develop`/`nix run` too.
               export QGIS_DEV_REPORT_GNUPLOT="${./lib/report.gnuplot}"
+              # Kartoza mark, rendered in the activation banner via chafa.
+              export QGIS_DEV_LOGO="${./docs/assets/brand/favicon.png}"
               # clang-format / clang-tidy at the QGIS pre-commit version (v21),
               # referenced explicitly so PATH order never resolves the older
               # toolchain clang-format (FR-Q4).
@@ -278,11 +297,6 @@
                 mkdir -p .dev-env
                 ln -sfn "$QGIS_DEV_PYTHON" .dev-env/python
               fi
-              # Visual Studio Code
-              export VSCODE_USER_DIR="$(pwd)/qgis-dev-env/.vscode"
-              export VSCODE_PROFILE="qgis-dev-env"
-              export VSCODE_EXT_DIR="$(pwd)/qgis-dev-env/.vscode-extensions"
-              export VSCODE_SETTINGS_FILE="$VSCODE_USER_DIR/settings.json"
               # Branded activation banner (real dotfile per SRS C5).
               source ${./lib/shell-motd.sh}
             '';
